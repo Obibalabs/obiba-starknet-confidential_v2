@@ -1,3 +1,46 @@
+#[starknet::contract]
+mod MockPool {
+    use starknet::storage::{StoragePointerReadAccess, StoragePointerWriteAccess};
+
+    #[storage]
+    struct Storage {
+        applied: felt252,
+    }
+
+    #[external(v0)]
+    fn apply_actions(ref self: ContractState, first: felt252, second: felt252) {
+        self.applied.write(first + second);
+    }
+
+    #[external(v0)]
+    fn applied(self: @ContractState) -> felt252 {
+        self.applied.read()
+    }
+}
+
+#[starknet::contract]
+mod MockSpendToken {
+    use starknet::ContractAddress;
+    use starknet::storage::{StoragePointerReadAccess, StoragePointerWriteAccess};
+
+    #[storage]
+    struct Storage {
+        allowed: u256,
+    }
+
+    #[external(v0)]
+    fn approve(ref self: ContractState, spender: ContractAddress, amount: u256) -> bool {
+        let _ = spender;
+        self.allowed.write(amount);
+        true
+    }
+
+    #[external(v0)]
+    fn allowed(self: @ContractState) -> u256 {
+        self.allowed.read()
+    }
+}
+
 use starknet::account::Call;
 use starknet::syscalls::deploy_syscall;
 use starknet::testing::{set_block_timestamp, set_contract_address, set_signature, set_version};
@@ -17,6 +60,7 @@ const NONCE: felt252 = 0x9001;
 #[starknet::interface]
 trait ISessionAccount<T> {
     fn __validate__(self: @T, calls: Array<Call>) -> felt252;
+    fn __execute__(ref self: T, calls: Array<Call>) -> Array<Span<felt252>>;
     fn session_scope_digest(
         self: @T,
         pool: felt252,
@@ -192,4 +236,58 @@ fn a_fresh_account_has_used_no_session_nonce() {
     let account = deploy(13);
     assert(!account.is_session_nonce_used(NONCE), 'unused');
     assert(account.account_class() == 1, 'personal');
+}
+
+fn deploy_pool(salt: felt252) -> ContractAddress {
+    let (pool, _) = deploy_syscall(
+        MockPool::TEST_CLASS_HASH.try_into().unwrap(), salt, array![].span(), false,
+    )
+        .unwrap_syscall();
+    pool
+}
+
+fn deploy_token(salt: felt252) -> ContractAddress {
+    let (token, _) = deploy_syscall(
+        MockSpendToken::TEST_CLASS_HASH.try_into().unwrap(), salt, array![].span(), false,
+    )
+        .unwrap_syscall();
+    token
+}
+
+fn spend_once(account: ISessionAccountDispatcher, pool: ContractAddress, token: ContractAddress) {
+    set_version(3);
+    set_block_timestamp(1000);
+    set_signature(
+        session_signature(pool.into(), token.into(), AMOUNT, 0, EXPIRES, NONCE),
+    );
+    set_contract_address(address(0));
+    account
+        .__execute__(
+            array![
+                Call {
+                    to: token, selector: APPROVE, calldata: array![pool.into(), AMOUNT, 0].span(),
+                },
+                Call { to: pool, selector: APPLY, calldata: array![0x1, 0x2].span() },
+            ],
+        );
+}
+
+#[test]
+fn a_session_nonce_is_spent_when_the_operation_executes() {
+    let pool = deploy_pool(40);
+    let token = deploy_token(41);
+    let account = deploy(42);
+    assert(!account.is_session_nonce_used(NONCE), 'unspent before');
+    spend_once(account, pool, token);
+    assert(account.is_session_nonce_used(NONCE), 'spent after');
+}
+
+#[test]
+#[should_panic(expected: ('session used', 'ENTRYPOINT_FAILED'))]
+fn a_spent_session_cannot_be_replayed() {
+    let pool = deploy_pool(43);
+    let token = deploy_token(44);
+    let account = deploy(45);
+    spend_once(account, pool, token);
+    spend_once(account, pool, token);
 }
