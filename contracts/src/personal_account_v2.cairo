@@ -25,6 +25,7 @@ pub mod ObibaPersonalAccountV2 {
     const SIG_SESSION: felt252 = 3;
     const SESSION_TAG: felt252 = 'OBIBA_SESSION_V1';
     const SESSION_MAX_TTL: u64 = 120;
+    const VALIDATE_ROUNDING: u64 = 3600;
     const SESSION_FIELDS: u32 = 10;
     const SELECTOR_APPLY_ACTIONS: felt252 =
         0x246333a752c1ac637ff1591c5c885e27d56060d241a29aad8475072da0777db;
@@ -452,7 +453,15 @@ pub mod ObibaPersonalAccountV2 {
         )
     }
 
-    fn verify_session_signature(self: @ContractState, hash: felt252, sig: Span<felt252>) -> bool {
+    fn session_window(now: u64) -> u64 {
+        if now % VALIDATE_ROUNDING == 0 {
+            SESSION_MAX_TTL + VALIDATE_ROUNDING
+        } else {
+            SESSION_MAX_TTL
+        }
+    }
+
+    pub(crate) fn verify_session_signature(self: @ContractState, hash: felt252, sig: Span<felt252>) -> bool {
         let (scope, r, s, auth_at) = match parse_session(sig) {
             Option::Some(v) => v,
             Option::None => { return false; },
@@ -461,7 +470,7 @@ pub mod ObibaPersonalAccountV2 {
             return false;
         }
         let now = get_block_timestamp();
-        if scope.expires_at <= now || scope.expires_at > now + SESSION_MAX_TTL {
+        if scope.expires_at <= now || scope.expires_at > now + session_window(now) {
             return false;
         }
         if self.session_nonces.read(scope.nonce) {
@@ -589,6 +598,11 @@ pub mod ObibaPersonalAccountV2 {
         poseidon_hash_span(acc.span())
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_root_for_testing(ref self: ContractState, key: felt252) {
+        self.public_key.write(key);
+    }
+
     #[external(v0)]
     fn __validate__(self: @ContractState, calls: Array<Call>) -> felt252 {
         assert(get_caller_address().is_zero(), 'protocol only');
@@ -619,7 +633,7 @@ pub mod ObibaPersonalAccountV2 {
         assert(get_caller_address().is_zero() && class_hash != 0, 'protocol only');
         let tx = get_tx_info().unbox();
         assert(tx.version != 0, 'version');
-        assert(verify_signature_internal(self, tx.transaction_hash, tx.signature), 'sig');
+        assert(verify_root_signature(self, tx.transaction_hash, tx.signature), 'sig');
         VALIDATED
     }
 
@@ -639,7 +653,7 @@ pub mod ObibaPersonalAccountV2 {
         let _ = (contract_address_salt, public_key, guardian, recovery_delay, bound_gateway, bound_ledger, passkey);
         let tx = get_tx_info().unbox();
         assert(tx.version != 0, 'version');
-        assert(verify_signature_internal(self, tx.transaction_hash, tx.signature), 'sig');
+        assert(verify_root_signature(self, tx.transaction_hash, tx.signature), 'sig');
         VALIDATED
     }
 
@@ -651,6 +665,9 @@ pub mod ObibaPersonalAccountV2 {
         assert(!self.busy.read(), 'reentrant');
         match session_scope_of(tx.signature) {
             Option::Some(scope) => {
+                let now = get_block_timestamp();
+                assert(scope.expires_at > now, 'expired');
+                assert(scope.expires_at <= now + SESSION_MAX_TTL, 'expiry');
                 assert(!self.session_nonces.read(scope.nonce), 'session used');
                 assert(session_allows(scope, calls.span()), 'scope');
                 self.session_nonces.write(scope.nonce, true);
@@ -706,7 +723,7 @@ pub mod ObibaPersonalAccountV2 {
             ]
                 .span(),
         );
-        assert(verify_signature_internal(@self, digest, signature), 'sig');
+        assert(verify_root_signature(@self, digest, signature), 'sig');
         self.outside_nonces.write(nonce, true);
         let ledger = self.bound_ledger.read();
         let me = get_contract_address();
@@ -730,6 +747,12 @@ pub mod ObibaPersonalAccountV2 {
 
     #[external(v0)]
     fn is_valid_signature(self: @ContractState, hash: felt252, signature: Array<felt252>) -> felt252 {
+        if let Option::Some(scope) = session_scope_of(signature.span()) {
+            let caller: felt252 = get_caller_address().into();
+            if caller != 0 && caller != scope.pool {
+                return 0;
+            }
+        }
         if verify_signature_internal(self, hash, signature.span()) {
             VALIDATED
         } else {

@@ -291,3 +291,51 @@ fn a_spent_session_cannot_be_replayed() {
     spend_once(account, pool, token);
     spend_once(account, pool, token);
 }
+
+const ROOT_KEY: felt252 = 0xfc7c35777d0af2a35e4fccf9ad23c0667b28d3d05739aebd2d8644391aaf71;
+const SIGNED_DIGEST: felt252 = 0x1234abcd;
+
+fn signed_at(now: u64, digest: felt252, signature: Array<felt252>) -> bool {
+    let mut state = ObibaPersonalAccountV2::contract_state_for_testing();
+    set_contract_address(address(0xACC));
+    set_block_timestamp(now);
+    ObibaPersonalAccountV2::set_root_for_testing(ref state, ROOT_KEY);
+    ObibaPersonalAccountV2::verify_session_signature(@state, digest, signature.span())
+}
+
+fn ends_7300() -> Array<felt252> {
+    array![0x3, 0xb001, 0x77, 0x534849454c44, 0xc001, 0x0, 0x186a0, 0x1c84, 0x9001, 0x576b4897a43f3e81dc1d04d986c6c9177ba0735d8ee26023899257aa08c487b, 0x48c5c932df33e7df139e5a0a2ab1725e5a76912fb340716b3d0e974dac3a6ea, 0x39af4d7f14a9b5cb6ba8e63e19f5080743ca8f9daea3cbf65da3fea6b23a721, 0x0, 0x5615acf2e7bc0361b4b33c83a04d9c793e8d618d22bf8ee1234fc42e7aec4b9, 0xe8de57f14640d2d793b0e3eeabba55b16972ba1498b67b8e14a18ad1098766]
+}
+
+fn ends_9000() -> Array<felt252> {
+    array![0x3, 0xb001, 0x77, 0x534849454c44, 0xc001, 0x0, 0x186a0, 0x2328, 0x9001, 0x576b4897a43f3e81dc1d04d986c6c9177ba0735d8ee26023899257aa08c487b, 0x48c5c932df33e7df139e5a0a2ab1725e5a76912fb340716b3d0e974dac3a6ea, 0x39af4d7f14a9b5cb6ba8e63e19f5080743ca8f9daea3cbf65da3fea6b23a721, 0x0, 0x474b877fb403d1229bd3ccf0c3588db974572b8ed882529fe80286bd1b6fdcc, 0x272d3b20c72c6c169f3601e726320e577f32cb5910767465c073775f3dfd486]
+}
+
+fn ends_10900() -> Array<felt252> {
+    array![0x3, 0xb001, 0x77, 0x534849454c44, 0xc001, 0x0, 0x186a0, 0x2a94, 0x9001, 0x576b4897a43f3e81dc1d04d986c6c9177ba0735d8ee26023899257aa08c487b, 0x48c5c932df33e7df139e5a0a2ab1725e5a76912fb340716b3d0e974dac3a6ea, 0x39af4d7f14a9b5cb6ba8e63e19f5080743ca8f9daea3cbf65da3fea6b23a721, 0x0, 0x115e4dbab387311c1bb965b1353de2263a906194c2dd36743493484ed19f8b8, 0x4fb9d23f4a9d25f32f77694d65e0b320bc2e9e8d72a2c078cff88d9dcde92c9]
+}
+
+#[test]
+fn a_real_session_signature_is_accepted_inside_its_window() {
+    assert(signed_at(7299, SIGNED_DIGEST, ends_7300()), 'last second');
+    assert(signed_at(7201, SIGNED_DIGEST, ends_7300()), 'inside');
+    assert(signed_at(8880, SIGNED_DIGEST, ends_9000()), 'longest');
+}
+
+#[test]
+fn a_real_session_signature_is_refused_outside_its_window() {
+    assert(!signed_at(7300, SIGNED_DIGEST, ends_7300()), 'ended');
+    assert(!signed_at(8879, SIGNED_DIGEST, ends_9000()), 'too long');
+}
+
+#[test]
+fn validation_time_rounded_down_to_the_hour_still_accepts_the_session() {
+    assert(signed_at(7200, SIGNED_DIGEST, ends_9000()), 'rounded');
+    assert(signed_at(7200, SIGNED_DIGEST, ends_10900()), 'end of the hour');
+    assert(!signed_at(3600, SIGNED_DIGEST, ends_9000()), 'another hour');
+}
+
+#[test]
+fn a_real_session_signature_does_not_cover_another_digest() {
+    assert(!signed_at(7250, 0x1234abce, ends_7300()), 'digest');
+}
