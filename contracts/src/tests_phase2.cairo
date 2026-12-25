@@ -1830,6 +1830,58 @@ fn test_sponsored_personal_account_uses_only_its_enrolled_passkey() {
     assert(guardian == addr(0) && delay == 0, 'no sponsor recovery');
 }
 
+const P256_GX: u256 = 0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296;
+const P256_GY: u256 = 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5;
+
+fn passkey_only_account(class_hash: starknet::class_hash::ClassHash, salt: felt252) -> IPersonalP2Dispatcher {
+    let (address, _) = deploy_syscall(
+        class_hash,
+        salt,
+        array![
+            0, 0, 0, addr(0xAA).into(), addr(0xBB).into(), 0,
+            0xa9870d8ed2a4d001a7968cb8fab26f5a, 0x872ee9dca8df2384047dfb3e44da67d0,
+            0x97973dbdfc2ddae97cccb2ccceade807, 0x620c6be9235e8e700e6cc5412a2ff252,
+            0x8fe4aeb9a28632c7995cf3ba831d9763, 0x49960de5880e8c687434170f6476605b,
+        ].span(),
+        false,
+    ).unwrap_syscall();
+    IPersonalP2Dispatcher { contract_address: address }
+}
+
+#[test]
+fn test_replacing_the_passkey_ends_the_old_one_on_both_account_versions() {
+    let challenge: felt252 = 0x04a5b6c7d8e9f0112233445566778899aabbccddeeff0011223344556677889;
+    let mut classes = array![
+        ObibaPersonalAccount::TEST_CLASS_HASH, super::personal_account_v2::ObibaPersonalAccountV2::TEST_CLASS_HASH,
+    ];
+    let mut salt: felt252 = 601;
+    while let Option::Some(class_hash) = classes.pop_front() {
+        let account = passkey_only_account(class_hash, salt);
+        assert(account.is_valid_signature(challenge, real_chromium_webauthn_sig(false, false)) == VALIDATED, 'old works');
+        set_contract_address(account.contract_address);
+        account.set_passkey_with_rp(P256_GX, P256_GY, account.get_passkey_rp_id_hash());
+        assert(account.is_valid_signature(challenge, real_chromium_webauthn_sig(false, false)) == 0, 'old refused');
+        assert(account.get_public_key() == 0, 'no other signer');
+        salt += 1;
+    };
+}
+
+#[test]
+#[should_panic(expected: ('only self', 'ENTRYPOINT_FAILED'))]
+fn test_nobody_else_can_replace_the_passkey() {
+    let account = passkey_only_account(ObibaPersonalAccount::TEST_CLASS_HASH, 611);
+    set_contract_address(addr(0xBAD));
+    account.set_passkey_with_rp(P256_GX, P256_GY, 1);
+}
+
+#[test]
+#[should_panic(expected: ('only self', 'ENTRYPOINT_FAILED'))]
+fn test_nobody_else_can_replace_the_passkey_on_the_newer_account() {
+    let account = passkey_only_account(super::personal_account_v2::ObibaPersonalAccountV2::TEST_CLASS_HASH, 612);
+    set_contract_address(addr(0xBAD));
+    account.set_passkey_with_rp(P256_GX, P256_GY, 1);
+}
+
 #[test]
 fn test_p2_personal_recovery_preserves_gateway_confidential_binding() {
     let s = deploy_real_usdc_stack(true);
