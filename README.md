@@ -4,7 +4,7 @@ Obiba runs two privacy tracks on Starknet Sepolia. STRK20 private savings integr
 
 ## STRK20 private savings
 
-Money that sits still should not broadcast itself. Obiba Personal savings on Starknet hold balances as private notes, so the amount you keep and the payments you make between Obiba accounts are not written on a public ledger. Deposits in and withdrawals out are deliberately public — that is what makes the pool auditable. Everything in between is not.
+Money that sits still should not broadcast itself. Obiba Personal savings on Starknet hold balances as private notes, so the amount you keep and the amounts you send between Obiba accounts are not written on a public ledger. Deposits in and withdrawals out are deliberately public — that is what makes the pool auditable. The amounts in between are not.
 
 ### What the chain sees
 
@@ -23,7 +23,7 @@ sequenceDiagram
 
     D->>O: Send 3 USDC to another Obiba account
     O->>P: Private transfer
-    P-->>E: Proof only — no amount, no sender, no receiver
+    P-->>E: Proof and account addresses — no amount
     Note over D,E: No public balance moves
 
     D->>O: Withdraw 1 USDC
@@ -31,7 +31,7 @@ sequenceDiagram
     P-->>E: 1 USDC out — visible
 ```
 
-The ledger shows that someone put money in and someone took money out. It does not show what moved in between, or between whom.
+The ledger shows that someone put money in and someone took money out. It does not show how much moved in between. Account addresses are not hidden: the sender's account submits the transaction, and the receiver's address appears when a private channel is first opened to it.
 
 ### Where the keys live
 
